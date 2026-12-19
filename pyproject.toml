@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aether-ui"
+version = "3.1.0"
+description = "Fast Apache-2.0 NMS-free mobile UI detection & 10-role semantic ONNX models for CPU GUI agents"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [{ name = "minpeter" }]
+keywords = ["ui-detection", "mobile-ui", "gui-agent", "onnx", "object-detection", "ios", "aether"]
+dependencies = [
+    "numpy>=1.24",
+    "onnxruntime>=1.17",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+train = [
+    "torch>=2.2",
+    "timm>=1.0",
+    "scipy>=1.11",
+    "pycocotools>=2.0",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+aether-detect = "aether_ui.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/minpeter/aether"
+Repository = "https://github.com/minpeter/aether"
+Models = "https://huggingface.co/minpeter/aether"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aether_ui"]
