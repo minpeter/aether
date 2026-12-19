@@ -51,8 +51,8 @@ MODELS: dict[str, ModelSpec] = {
         size_mb=12.26,
         img_size=768,
         num_classes=1,
-        recommended_conf=0.60,
-        cpu_ms_4t=136.0,
+        recommended_conf=0.55,
+        cpu_ms_4t=176.8,
     ),
     "aether-s-v1": ModelSpec(
         model_id="aether-s-v1",
@@ -63,7 +63,7 @@ MODELS: dict[str, ModelSpec] = {
         img_size=768,
         num_classes=1,
         recommended_conf=0.55,
-        cpu_ms_4t=230.7,
+        cpu_ms_4t=315.4,
     ),
     "aether-pro-v2": ModelSpec(
         model_id="aether-pro-v2",
@@ -73,7 +73,8 @@ MODELS: dict[str, ModelSpec] = {
         size_mb=160.31,
         img_size=960,
         num_classes=1,
-        recommended_conf=0.65,
+        recommended_conf=0.70,
+        cpu_ms_4t=1308.6,
     ),
     "aether-omega-s-v2": ModelSpec(
         model_id="aether-omega-s-v2",
@@ -84,7 +85,7 @@ MODELS: dict[str, ModelSpec] = {
         img_size=768,
         num_classes=10,
         recommended_conf=0.45,
-        cpu_ms_4t=223.3,
+        cpu_ms_4t=314.4,
     ),
     "aether-omega-pro-v1": ModelSpec(
         model_id="aether-omega-pro-v1",
@@ -94,7 +95,8 @@ MODELS: dict[str, ModelSpec] = {
         size_mb=162.22,
         img_size=960,
         num_classes=10,
-        recommended_conf=0.50,
+        recommended_conf=0.55,
+        cpu_ms_4t=1358.8,
     ),
 }
 

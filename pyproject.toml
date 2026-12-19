@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "aether-ui"
 version = "3.1.0"
-description = "Fast Apache-2.0 NMS-free mobile UI detection & 10-role semantic ONNX models for CPU GUI agents"
+description = "Fast Apache-2.0 mobile UI detection & 10-role semantic ONNX models for CPU GUI agents"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
