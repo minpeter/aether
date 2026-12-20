@@ -7,6 +7,7 @@ from PIL import Image
 
 from aether_ui.detector import (
     annotate_image,
+    compute_dark_mode_gamma,
     decode_aether_outputs,
     letterbox_image,
     maybe_gamma_lift_dark_mode,
@@ -14,11 +15,26 @@ from aether_ui.detector import (
 from aether_ui.registry import MODELS, SEMANTIC_ROLES_10
 
 
-def test_dark_mode_gamma_lift_triggers_below_threshold() -> None:
+def test_dark_mode_gamma_ramp_and_step() -> None:
+    # Smooth continuous ramp (default): <=70 -> 0.60, 85 -> 0.80, >=100 -> 1.00
+    assert abs(compute_dark_mode_gamma(40.0, mode="ramp") - 0.60) < 1e-6
+    assert abs(compute_dark_mode_gamma(85.0, mode="ramp") - 0.80) < 1e-6
+    assert abs(compute_dark_mode_gamma(110.0, mode="ramp") - 1.00) < 1e-6
+
+    # Legacy step mode: <85 -> 0.60, >=85 -> 1.00
+    assert abs(compute_dark_mode_gamma(84.9, mode="step") - 0.60) < 1e-6
+    assert abs(compute_dark_mode_gamma(85.0, mode="step") - 1.00) < 1e-6
+    assert abs(compute_dark_mode_gamma(20.0, mode="none") - 1.00) < 1e-6
+
     dark = np.full((64, 64, 3), 40, dtype=np.uint8)
     lifted, is_dark = maybe_gamma_lift_dark_mode(dark)
     assert is_dark is True
     assert int(lifted[0, 0, 0]) > 40
+
+    mid = np.full((64, 64, 3), 85, dtype=np.uint8)
+    lifted_mid, is_dark_mid = maybe_gamma_lift_dark_mode(mid, mode="ramp")
+    assert is_dark_mid is True
+    assert 85 < int(lifted_mid[0, 0, 0]) < int(maybe_gamma_lift_dark_mode(np.full((64, 64, 3), 85, dtype=np.uint8), mode="step")[0][0, 0, 0]) or int(lifted_mid[0, 0, 0]) > 85
 
     light = np.full((64, 64, 3), 220, dtype=np.uint8)
     untouched, is_dark_light = maybe_gamma_lift_dark_mode(light)
@@ -70,6 +86,28 @@ def test_decode_single_class_and_omega_10_role() -> None:
     assert len(dets_omega) == 1
     assert dets_omega[0].class_id == 7
     assert dets_omega[0].role == SEMANTIC_ROLES_10[7] == "keyboard_key"
+
+
+def test_decode_explicit_output_names_handles_reversed_and_4class() -> None:
+    # Reversed output order AND 4-class probabilities in [0, 1] (same shape & range as boxes!)
+    probs_4c = np.array([[[0.05, 0.92, 0.10, 0.02]]], dtype=np.float32)
+    boxes = np.array([[[0.5, 0.25, 0.2, 0.1]]], dtype=np.float32)
+    dets = decode_aether_outputs(
+        [boxes, probs_4c],
+        img_size=400,
+        orig_w=400,
+        orig_h=400,
+        scale=1.0,
+        pad_x=0,
+        pad_y=0,
+        score_thresh=0.5,
+        output_names=["pred_boxes", "logits"],
+    )
+    assert len(dets) == 1
+    assert dets[0].class_id == 1
+    assert abs(dets[0].score - 0.92) < 1e-5
+    assert abs(dets[0].center[0] - 200.0) < 1.0
+    assert abs(dets[0].center[1] - 100.0) < 1.0
 
 
 def test_annotate_and_registry() -> None:

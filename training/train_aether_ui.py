@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """AetherUI-Det v2: Independent Hybrid Dense-to-Sparse Cardinal-RoI & Relation-Attention UI Detector.
 
-Designed from scratch from 165+ iOS UI Detection Arena experiments (and our controlled AetherUI-Det v1
-diagnostic ablation) to unify the crisp Stride-4 small-icon recall of CenterNet-UI v3.5 with the
-wide-row & duplicate-free 1-to-1 set reasoning of RT-DETRv2/D-FINE in a <200ms CPU, 0-line Rust ONNX drop-in:
+Synthesized from the iOS UI Detection Architecture Arena (130+ runs across 8 detector families)
+to unify the crisp Stride-4 small-icon recall of CenterNet-UI v3.5 with the wide-row & 1-to-1 set
+reasoning of RT-DETRv2/D-FINE on top of an ImageNet-pretrained `timm` backbone (`hgnetv2_*`,
+`starnet_s3`, etc.) in a CPU-fast ONNX drop-in:
 
   1. Pure-Conv Multi-Scale Backbone (`starnet_s3`, `hgnetv2_b2`, `convnextv2_base`) preserving
      crisp Stride-4 (P2) features, with ImageNet normalization baked inside the ONNX graph and
@@ -17,7 +18,7 @@ wide-row & duplicate-free 1-to-1 set reasoning of RT-DETRv2/D-FINE in a <200ms C
        neighbors receive a -10.0 logit gate so every query slot lands on a distinct UI peak.
      - Supervised with full CenterNet-UI v3.5 parity (IoU-QFL + 12x SmoothL1 WH + 1x L1 Offset +
        2x GIoU + 2.5x Small-Box Emphasis).
-  4. Cardinal-Edge Explicit Bilinear RoI Sampler + Geometric Box-Relation Set Decoder (2-Layer, NMS-Free):
+  4. Cardinal-Edge / 3x3 RoI Explicit Bilinear Sampler + Geometric Box-Relation Set Decoder (Configurable 2–3 Layers; 1-to-1 Set Prediction with Optional Light IoU Dedup):
      - Samples 5 exact box keypoints (Center, Left-Edge, Right-Edge, Top-Edge, Bottom-Edge) on Stride-4 P2
        + 3 horizontal span keypoints on Stride-16 P4 using 100% pure ONNX opset-17 Gather bilinear math.
      - Pairwise Geometric Box-Relation Self-Attention (`[dx, dy, dw, dh, IoU]` -> per-head attention bias)

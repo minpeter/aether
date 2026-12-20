@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Sequence
 
 import numpy as np
 import onnxruntime as ort
@@ -12,14 +12,23 @@ from PIL import Image, ImageDraw
 
 from .registry import MODELS, SEMANTIC_ROLES_10, ModelSpec, resolve_model_path
 
-# Exact parity with `agent-iphone/crates/agent-iphone-vision/src/onnx_vision.rs`
+# Dark-mode gamma lift constants.
+# Default "ramp" smoothly interpolates gamma from 0.60 (luma <= 70) to 1.00 (luma >= 100)
+# to avoid a discontinuous jump at luma=85 while preserving dark-mode small-icon recall.
+# Legacy "step" mode matches `agent-iphone/crates/agent-iphone-vision/src/onnx_vision.rs` (< 85 -> 0.60).
 DARK_MODE_GAMMA = 0.60
 DARK_MODE_LUMA_THRESHOLD = 85.0
+DARK_MODE_RAMP_LOW = 70.0
+DARK_MODE_RAMP_HIGH = 100.0
 LETTERBOX_PAD_RGB = (114, 114, 114)
+DarkGammaMode = Literal["ramp", "step", "none"]
+
 _DARK_GAMMA_LUT = np.array(
     [int(round(((i / 255.0) ** DARK_MODE_GAMMA) * 255.0)) for i in range(256)],
     dtype=np.uint8,
 )
+_DARK_GAMMA_PIL_LUT: list[int] = _DARK_GAMMA_LUT.tolist() * 3
+_U8_TO_F32 = np.arange(256, dtype=np.float32) / 255.0
 
 
 @dataclass(frozen=True)
@@ -54,9 +63,37 @@ def compute_subsampled_mean_luma(rgb_np: np.ndarray) -> float:
     return float(luma.mean())
 
 
-def maybe_gamma_lift_dark_mode(rgb_np: np.ndarray) -> tuple[np.ndarray, bool]:
-    if compute_subsampled_mean_luma(rgb_np) < DARK_MODE_LUMA_THRESHOLD:
-        return _DARK_GAMMA_LUT[rgb_np], True
+def compute_dark_mode_gamma(luma: float, *, mode: DarkGammaMode = "ramp") -> float:
+    """Return the gamma exponent for a given mean screen luma (`1.0` means no-op)."""
+    if mode == "none":
+        return 1.0
+    if mode == "step":
+        return DARK_MODE_GAMMA if luma < DARK_MODE_LUMA_THRESHOLD else 1.0
+    if mode == "ramp":
+        if luma <= DARK_MODE_RAMP_LOW:
+            return DARK_MODE_GAMMA
+        if luma >= DARK_MODE_RAMP_HIGH:
+            return 1.0
+        t = (luma - DARK_MODE_RAMP_LOW) / (DARK_MODE_RAMP_HIGH - DARK_MODE_RAMP_LOW)
+        return DARK_MODE_GAMMA + (1.0 - DARK_MODE_GAMMA) * t
+    raise ValueError(f"Unsupported dark_gamma_mode: {mode!r}")
+
+
+def _gamma_lut_u8(gamma: float) -> np.ndarray:
+    if abs(gamma - DARK_MODE_GAMMA) < 1e-6:
+        return _DARK_GAMMA_LUT
+    return np.rint(np.power(_U8_TO_F32, gamma) * 255.0).astype(np.uint8)
+
+
+def maybe_gamma_lift_dark_mode(
+    rgb_np: np.ndarray,
+    *,
+    mode: DarkGammaMode = "ramp",
+) -> tuple[np.ndarray, bool]:
+    luma = compute_subsampled_mean_luma(rgb_np)
+    gamma = compute_dark_mode_gamma(luma, mode=mode)
+    if gamma < 0.999:
+        return _gamma_lut_u8(gamma)[rgb_np], True
     return rgb_np, False
 
 
@@ -65,18 +102,23 @@ def letterbox_image(
     target_size: int,
     *,
     apply_dark_gamma: bool = True,
+    dark_gamma_mode: DarkGammaMode = "ramp",
 ) -> tuple[np.ndarray, float, int, int, bool]:
     """Resize preserving aspect ratio into a square canvas with 114/255 gray padding."""
-    rgb_np = np.asarray(img.convert("RGB"), dtype=np.uint8)
-    if apply_dark_gamma:
-        rgb_np, is_dark = maybe_gamma_lift_dark_mode(rgb_np)
-    else:
-        is_dark = compute_subsampled_mean_luma(rgb_np) < DARK_MODE_LUMA_THRESHOLD
-    h, w = rgb_np.shape[:2]
+    rgb_img = img if img.mode == "RGB" else img.convert("RGB")
+    mode: DarkGammaMode = dark_gamma_mode if apply_dark_gamma else "none"
+    rgb_np = np.asarray(rgb_img, dtype=np.uint8)
+    luma = compute_subsampled_mean_luma(rgb_np)
+    gamma = compute_dark_mode_gamma(luma, mode=mode)
+    is_dark = gamma < 0.999 if mode != "none" else (luma < DARK_MODE_LUMA_THRESHOLD)
+    if gamma < 0.999:
+        pil_lut = _DARK_GAMMA_PIL_LUT if abs(gamma - DARK_MODE_GAMMA) < 1e-6 else (_gamma_lut_u8(gamma).tolist() * 3)
+        rgb_img = rgb_img.point(pil_lut)
+    w, h = rgb_img.size
     scale = min(target_size / max(1, w), target_size / max(1, h))
     nw = max(1, int(round(w * scale)))
     nh = max(1, int(round(h * scale)))
-    resized = Image.fromarray(rgb_np).resize((nw, nh), Image.Resampling.BILINEAR)
+    resized = rgb_img.resize((nw, nh), Image.Resampling.BILINEAR)
     pad_x = (target_size - nw) // 2
     pad_y = (target_size - nh) // 2
     canvas = Image.new("RGB", (target_size, target_size), LETTERBOX_PAD_RGB)
@@ -111,8 +153,36 @@ def nms_xyxy(boxes: np.ndarray, scores: np.ndarray, iou_thresh: float = 0.55) ->
     return keep
 
 
+def _resolve_logits_and_boxes(
+    outputs: Sequence[np.ndarray],
+    output_names: Sequence[str] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Resolve `(logits, pred_boxes)` by explicit ONNX output name first, with shape fallback."""
+    if output_names is not None and len(output_names) == len(outputs):
+        by_name = {name.lower(): arr for name, arr in zip(output_names, outputs)}
+        logits_arr = next((v for k, v in by_name.items() if "logit" in k or "label" in k or "score" in k), None)
+        boxes_arr = next((v for k, v in by_name.items() if "box" in k or "det" in k), None)
+        if logits_arr is not None and boxes_arr is not None:
+            a, b = logits_arr, boxes_arr
+            return (a[0] if a.ndim == 3 else a), (b[0] if b.ndim == 3 else b)
+
+    a, b = outputs[0], outputs[1]
+    if a.ndim == 3:
+        a = a[0]
+    if b.ndim == 3:
+        b = b[0]
+
+    if b.shape[-1] == 4 and a.shape[-1] != 4:
+        return a, b
+    if a.shape[-1] == 4 and b.shape[-1] != 4:
+        return b, a
+    if float(b.min()) >= -0.05 and float(b.max()) <= 1.05:
+        return a, b
+    return b, a
+
+
 def decode_aether_outputs(
-    outputs: list[np.ndarray],
+    outputs: Sequence[np.ndarray],
     *,
     img_size: int,
     orig_w: int,
@@ -122,23 +192,10 @@ def decode_aether_outputs(
     pad_y: int,
     score_thresh: float = 0.55,
     nms_iou: float | None = 0.55,
+    output_names: Sequence[str] | None = None,
 ) -> list[Detection]:
     """Decode Aether ONNX `(logits, pred_boxes)` tensors into pixel-space `Detection`s."""
-    a, b = outputs[0], outputs[1]
-    if a.ndim == 3:
-        a = a[0]
-    if b.ndim == 3:
-        b = b[0]
-
-    if b.shape[-1] == 4 and a.shape[-1] != 4:
-        logits, raw_boxes = a, b
-    elif a.shape[-1] == 4 and b.shape[-1] != 4:
-        raw_boxes, logits = a, b
-    else:
-        if float(b.min()) >= -0.05 and float(b.max()) <= 1.05:
-            logits, raw_boxes = a, b
-        else:
-            raw_boxes, logits = a, b
+    logits, raw_boxes = _resolve_logits_and_boxes(outputs, output_names=output_names)
 
     probs = sigmoid(logits) if (float(logits.min()) < 0.0 or float(logits.max()) > 1.0) else logits
     if probs.ndim == 2:
@@ -217,14 +274,18 @@ class AetherDetector:
         providers: list[str] | None = None,
         cache_dir: Path | None = None,
         apply_dark_gamma: bool = True,
+        dark_gamma_mode: DarkGammaMode = "ramp",
     ) -> None:
         onnx_path, spec = resolve_model_path(model, cache_dir=cache_dir)
         self.onnx_path: Path = onnx_path
         self.spec: ModelSpec | None = spec
         self.apply_dark_gamma = apply_dark_gamma
+        self.dark_gamma_mode: DarkGammaMode = dark_gamma_mode
 
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads
+        so.inter_op_num_threads = 1
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.session = ort.InferenceSession(
             str(onnx_path),
             sess_options=so,
@@ -232,6 +293,7 @@ class AetherDetector:
         )
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
+        self.output_names = [out.name for out in self.session.get_outputs()]
 
         inferred_size: int | None = None
         if len(inp.shape) >= 4 and isinstance(inp.shape[2], int):
@@ -249,10 +311,13 @@ class AetherDetector:
     ) -> list[Detection]:
         img = Image.open(image).convert("RGB") if not isinstance(image, Image.Image) else image.convert("RGB")
         arr, scale, pad_x, pad_y, _ = letterbox_image(
-            img, self.img_size, apply_dark_gamma=self.apply_dark_gamma
+            img,
+            self.img_size,
+            apply_dark_gamma=self.apply_dark_gamma,
+            dark_gamma_mode=self.dark_gamma_mode,
         )
-        tensor = (arr.astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
-        outputs = self.session.run(None, {self.input_name: tensor})
+        tensor = np.ascontiguousarray(_U8_TO_F32[arr].transpose(2, 0, 1)[None])
+        outputs = self.session.run(self.output_names, {self.input_name: tensor})
         return decode_aether_outputs(
             outputs,
             img_size=self.img_size,
@@ -263,6 +328,7 @@ class AetherDetector:
             pad_y=pad_y,
             score_thresh=self.default_conf if conf is None else conf,
             nms_iou=nms_iou,
+            output_names=self.output_names,
         )
 
 
