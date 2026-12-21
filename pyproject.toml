@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aether-ui"
-version = "3.1.0"
-description = "Fast Apache-2.0 mobile UI detection & 10-role semantic ONNX models for CPU GUI agents"
+version = "4.0.0"
+description = "Fast Apache-2.0 universal cross-OS UI detection & 10-role semantic ONNX models for CPU GUI agents"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 authors = [{ name = "minpeter" }]
-keywords = ["ui-detection", "mobile-ui", "gui-agent", "onnx", "object-detection", "ios", "aether"]
+keywords = ["ui-detection", "gui-agent", "cross-os", "mobile-ui", "desktop-ui", "web-ui", "onnx", "object-detection", "aether"]
 dependencies = [
     "numpy>=1.24",
     "onnxruntime>=1.17",

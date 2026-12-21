@@ -111,9 +111,22 @@ def test_decode_explicit_output_names_handles_reversed_and_4class() -> None:
 
 
 def test_annotate_and_registry() -> None:
+    # v4 universal models (default is aether-v4-s)
+    assert "aether-v4-s" in MODELS
+    assert "aether-v4-turbo" in MODELS
+    assert "aether-v4-omega-s" in MODELS
+    assert MODELS["aether-v4-s"].img_size == 768
+    assert MODELS["aether-v4-s"].num_classes == 1
+    assert MODELS["aether-v4-turbo"].img_size == 640
+    assert MODELS["aether-v4-turbo"].num_classes == 1
+    assert MODELS["aether-v4-omega-s"].img_size == 768
+    assert MODELS["aether-v4-omega-s"].num_classes == 10
+
+    # v3.1 legacy models preserved for backward compatibility
     assert "aether-s-v1" in MODELS
     assert "aether-nano-v1" in MODELS
     assert "aether-omega-s-v2" in MODELS
+
     img = Image.new("RGB", (200, 120), (20, 20, 20))
     logits = np.array([[[3.0]]], dtype=np.float32)
     boxes = np.array([[[0.5, 0.5, 0.4, 0.4]]], dtype=np.float32)
@@ -122,3 +135,37 @@ def test_annotate_and_registry() -> None:
     )
     out = annotate_image(img, dets)
     assert out.size == (200, 120)
+
+
+def test_v4_default_model_and_zero_interference_decode() -> None:
+    import inspect
+    from aether_ui import AetherDetector, __version__, resolve_model_path
+
+    assert __version__ == "4.0.0"
+    assert inspect.signature(AetherDetector.__init__).parameters["model"].default == "aether-v4-s"
+    assert inspect.signature(resolve_model_path).parameters["model"].default == "aether-v4-s"
+
+    # Verify Omega-S lossless compat_logits = obj + (role - max(role)) mathematical parity:
+    # max_c sigmoid(compat_logits) == sigmoid(obj) with 0.0 drift.
+    obj = np.array([[[1.75], [-2.00], [0.90]]], dtype=np.float32)
+    role = np.array(
+        [[[-1.0, 2.3, 0.4, -0.5, -2.0, 0.1, -0.3, -1.5, -0.8, 0.2],
+          [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+          [-2.0, -1.0, -0.5, -0.2, -0.1, 0.0, 0.5, 3.1, -0.4, 0.2]]],
+        dtype=np.float32,
+    )
+    compat_logits = obj + (role - role.max(axis=-1, keepdims=True))
+    boxes = np.array([[[0.5, 0.5, 0.2, 0.1], [0.2, 0.2, 0.1, 0.1], [0.8, 0.8, 0.15, 0.12]]], dtype=np.float32)
+
+    dets_s = decode_aether_outputs(
+        [obj, boxes], img_size=768, orig_w=768, orig_h=768, scale=1.0, pad_x=0, pad_y=0, score_thresh=0.40
+    )
+    dets_omega = decode_aether_outputs(
+        [compat_logits, boxes], img_size=768, orig_w=768, orig_h=768, scale=1.0, pad_x=0, pad_y=0, score_thresh=0.40
+    )
+    assert len(dets_s) == len(dets_omega) == 2
+    for ds, do in zip(dets_s, dets_omega):
+        assert abs(ds.score - do.score) < 1e-6
+        assert (ds.x1, ds.y1, ds.x2, ds.y2) == (do.x1, do.y1, do.x2, do.y2)
+    assert dets_omega[0].role == "icon_button"
+    assert dets_omega[1].role == "keyboard_key"

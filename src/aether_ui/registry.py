@@ -1,4 +1,4 @@
-"""Model registry and SHA-256 verified Hugging Face ONNX downloader for Aether v3.1."""
+"""Model registry and SHA-256 verified Hugging Face ONNX downloader for Aether v4."""
 
 from __future__ import annotations
 
@@ -43,6 +43,41 @@ class ModelSpec:
 
 
 MODELS: dict[str, ModelSpec] = {
+    # --- AetherUI v4 (Universal 7-OS: iOS, Android, macOS, Windows, Linux, Web, Tablet) ---
+    "aether-v4-s": ModelSpec(
+        model_id="aether-v4-s",
+        filename="aether-v4-s.onnx",
+        backbone="hgnetv2_b2",
+        sha256="3acc2b2c3b0c1a4a7c283d80871ff7ba057b9089c6e3662e60542103d11e04e5",
+        size_mb=38.31,
+        img_size=768,
+        num_classes=1,
+        recommended_conf=0.40,
+        cpu_ms_4t=284.6,
+    ),
+    "aether-v4-turbo": ModelSpec(
+        model_id="aether-v4-turbo",
+        filename="aether-v4-turbo.onnx",
+        backbone="hgnetv2_b0",
+        sha256="60dfb6be5ff70eeffa9afe2f3583968755c1979d199fd4fdc60d7d4ff6204005",
+        size_mb=14.22,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.40,
+        cpu_ms_4t=102.1,
+    ),
+    "aether-v4-omega-s": ModelSpec(
+        model_id="aether-v4-omega-s",
+        filename="aether-v4-omega-s.onnx",
+        backbone="hgnetv2_b2",
+        sha256="fddb96910fad5b61f1326c43b22f233a8af635abf3cc92eddf953f2fd6121cd3",
+        size_mb=39.66,
+        img_size=768,
+        num_classes=10,
+        recommended_conf=0.40,
+        cpu_ms_4t=315.7,
+    ),
+    # --- AetherUI v3.1 (Legacy Mobile-First Models, kept for backward compatibility) ---
     "aether-nano-v1": ModelSpec(
         model_id="aether-nano-v1",
         filename="aether-nano-v1.onnx",
@@ -119,7 +154,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def resolve_model_path(
-    model: str | Path = "aether-s-v1",
+    model: str | Path = "aether-v4-s",
     *,
     cache_dir: Path | None = None,
     verify_sha256: bool = True,

@@ -1,4 +1,4 @@
-"""Pure ONNX Runtime CPU detector for Aether v3.1 UI detection models."""
+"""Pure ONNX Runtime CPU detector for AetherUI v4 (and v3.1) UI detection models."""
 
 from __future__ import annotations
 
@@ -262,11 +262,11 @@ def decode_aether_outputs(
 
 
 class AetherDetector:
-    """CPU-first ONNX Runtime detector for Aether v3.1 models."""
+    """CPU-first ONNX Runtime detector for AetherUI v4 (and v3.1) models."""
 
     def __init__(
         self,
-        model: str | Path = "aether-s-v1",
+        model: str | Path = "aether-v4-s",
         *,
         img_size: int | None = None,
         conf: float | None = None,
@@ -300,7 +300,7 @@ class AetherDetector:
             inferred_size = int(inp.shape[2])
 
         self.img_size = img_size or (spec.img_size if spec else inferred_size) or 768
-        self.default_conf = conf if conf is not None else (spec.recommended_conf if spec else 0.55)
+        self.default_conf = conf if conf is not None else (spec.recommended_conf if spec else 0.40)
 
     def detect(
         self,
