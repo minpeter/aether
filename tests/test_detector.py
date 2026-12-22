@@ -8,6 +8,7 @@ from PIL import Image
 from aether_ui.detector import (
     annotate_image,
     compute_dark_mode_gamma,
+    compute_dynamic_canvas,
     decode_aether_outputs,
     letterbox_image,
     maybe_gamma_lift_dark_mode,
@@ -110,8 +111,66 @@ def test_decode_explicit_output_names_handles_reversed_and_4class() -> None:
     assert abs(dets[0].center[1] - 100.0) < 1.0
 
 
+def test_dynamic_canvas_and_rectangular_letterbox_decode() -> None:
+    # 16:9 Desktop (1920x1080) -> max_side=768 -> 448x768 (H, W) stride-32 aligned
+    assert compute_dynamic_canvas(1920, 1080, max_side=768) == (448, 768)
+    # 9:19.5 iPhone (1170x2532) -> max_side=768 -> 768x384 (H, W)
+    assert compute_dynamic_canvas(1170, 2532, max_side=768) == (768, 384)
+    # 16:9 @ 640 -> 384x640
+    assert compute_dynamic_canvas(1920, 1080, max_side=640) == (384, 640)
+    # 1:1 Square -> 768x768
+    assert compute_dynamic_canvas(1024, 1024, max_side=768) == (768, 768)
+    # Extreme narrow aspect clamps short side to min_side=160
+    assert compute_dynamic_canvas(2000, 100, max_side=768) == (160, 768)
+
+    img = Image.new("RGB", (1920, 1080), (220, 220, 220))
+    arr, scale, pad_x, pad_y, is_dark = letterbox_image(img, 768, dynamic_shape=True)
+    assert arr.shape == (448, 768, 3)
+    assert is_dark is False
+    assert pad_x == 0
+    assert pad_y == 8  # (448 - 432) // 2
+    assert abs(scale - (768 / 1920)) < 1e-6
+
+    # Center normalized box (0.5, 0.5, 0.25, 0.5) on 768x448 canvas -> exact center (960, 540)
+    logits = np.array([[[3.0]]], dtype=np.float32)
+    boxes = np.array([[[0.5, 0.5, 0.25, 0.5]]], dtype=np.float32)
+    dets = decode_aether_outputs(
+        [logits, boxes],
+        img_size=768,
+        canvas_w=768,
+        canvas_h=448,
+        orig_w=1920,
+        orig_h=1080,
+        scale=scale,
+        pad_x=pad_x,
+        pad_y=pad_y,
+        score_thresh=0.5,
+    )
+    assert len(dets) == 1
+    assert abs(dets[0].center[0] - 960.0) < 1.5
+    assert abs(dets[0].center[1] - 540.0) < 1.5
+    assert abs(dets[0].width - 480.0) < 2.0
+
+
 def test_annotate_and_registry() -> None:
-    # v5 speed-frontier models (default is aether-v5-m)
+    # v6 native dynamic aspect-ratio lineup (default is aether-v6-s)
+    for mid, sz, nc in [
+        ("aether-v6-s", 768, 1),
+        ("aether-v6-m", 768, 1),
+        ("aether-v6-fast", 640, 1),
+        ("aether-v6-nano", 640, 1),
+        ("aether-v6-omega-s", 768, 10),
+    ]:
+        assert mid in MODELS
+        spec = MODELS[mid]
+        assert spec.img_size == sz
+        assert spec.num_classes == nc
+        assert spec.dynamic_shape is True
+        assert spec.stride == 32
+        assert spec.min_side == 160
+        assert len(spec.sha256) == 64
+
+    # v5 + v4-FastOpt + v4 models preserved
     for mid, sz, nc in [
         ("aether-v5-m", 640, 1),
         ("aether-v5-fast", 640, 1),
@@ -129,6 +188,7 @@ def test_annotate_and_registry() -> None:
         spec = MODELS[mid]
         assert spec.img_size == sz
         assert spec.num_classes == nc
+        assert spec.dynamic_shape is False
         assert len(spec.sha256) == 64
 
     # v3.1 legacy models preserved for backward compatibility
@@ -146,13 +206,14 @@ def test_annotate_and_registry() -> None:
     assert out.size == (200, 120)
 
 
-def test_v5_default_model_and_zero_interference_decode() -> None:
+def test_v6_default_model_and_zero_interference_decode() -> None:
     import inspect
-    from aether_ui import AetherDetector, __version__, resolve_model_path
+    from aether_ui import AetherDetector, __version__, compute_dynamic_canvas as pkg_cdc, resolve_model_path
 
-    assert __version__ == "5.0.0"
-    assert inspect.signature(AetherDetector.__init__).parameters["model"].default == "aether-v5-m"
-    assert inspect.signature(resolve_model_path).parameters["model"].default == "aether-v5-m"
+    assert __version__ == "6.0.0"
+    assert pkg_cdc is compute_dynamic_canvas
+    assert inspect.signature(AetherDetector.__init__).parameters["model"].default == "aether-v6-s"
+    assert inspect.signature(resolve_model_path).parameters["model"].default == "aether-v6-s"
 
     # Verify Omega-S lossless compat_logits = obj + (role - max(role)) mathematical parity:
     # max_c sigmoid(compat_logits) == sigmoid(obj) with 0.0 drift.

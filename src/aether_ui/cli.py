@@ -14,12 +14,12 @@ from .registry import MODELS
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="aether-detect",
-        description="Detect universal cross-OS UI elements on a screenshot using AetherUI v5 ONNX models.",
+        description="Detect universal cross-OS UI elements on a screenshot using AetherUI v6 Dynamic Aspect-Ratio ONNX models.",
     )
     ap.add_argument("image", type=Path, help="Path to input screenshot (PNG/JPG)")
     ap.add_argument(
         "--model",
-        default="aether-v5-m",
+        default="aether-v6-s",
         help=f"Model ID ({', '.join(MODELS.keys())}) or path to local .onnx file",
     )
     ap.add_argument("--conf", type=float, default=None, help="Confidence threshold override")

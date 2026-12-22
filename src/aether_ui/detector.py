@@ -1,4 +1,4 @@
-"""Pure ONNX Runtime CPU detector for AetherUI v5 (and v4 / v3.1) UI detection models."""
+"""Pure ONNX Runtime CPU detector for AetherUI v6 Dynamic Aspect-Ratio (and v5 / v4 / v3.1) UI detection models."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ DARK_MODE_LUMA_THRESHOLD = 85.0
 DARK_MODE_RAMP_LOW = 70.0
 DARK_MODE_RAMP_HIGH = 100.0
 LETTERBOX_PAD_RGB = (114, 114, 114)
+DEFAULT_DYNAMIC_STRIDE = 32
+DEFAULT_DYNAMIC_MIN_SIDE = 160
 DarkGammaMode = Literal["ramp", "step", "none"]
 
 _DARK_GAMMA_LUT = np.array(
@@ -97,14 +99,46 @@ def maybe_gamma_lift_dark_mode(
     return rgb_np, False
 
 
+def compute_dynamic_canvas(
+    orig_w: int,
+    orig_h: int,
+    max_side: int = 768,
+    *,
+    stride: int = DEFAULT_DYNAMIC_STRIDE,
+    min_side: int = DEFAULT_DYNAMIC_MIN_SIDE,
+) -> tuple[int, int]:
+    """Compute stride-aligned minimal-pad `(canvas_h, canvas_w)` preserving aspect ratio.
+
+    Matches `train_aether_ui_v6.compute_dynamic_canvas` identically: the long side fits
+    `max_side` and the short side is rounded up to a multiple of `stride` (clamped to
+    `[min_side, max_side]`), eliminating 40–55% wasted gray-padding compute on 16:9
+    desktop/web and 9:19.5/9:20 mobile screens.
+    """
+    scale = float(max_side) / float(max(1, orig_w, orig_h))
+    nw = max(1, int(round(orig_w * scale)))
+    nh = max(1, int(round(orig_h * scale)))
+    cw = max(min_side, min(max_side, ((nw + stride - 1) // stride) * stride))
+    ch = max(min_side, min(max_side, ((nh + stride - 1) // stride) * stride))
+    return ch, cw
+
+
 def letterbox_image(
     img: Image.Image,
-    target_size: int,
+    target_size: int | tuple[int, int],
     *,
     apply_dark_gamma: bool = True,
     dark_gamma_mode: DarkGammaMode = "ramp",
+    dynamic_shape: bool = False,
+    stride: int = DEFAULT_DYNAMIC_STRIDE,
+    min_side: int = DEFAULT_DYNAMIC_MIN_SIDE,
 ) -> tuple[np.ndarray, float, int, int, bool]:
-    """Resize preserving aspect ratio into a square canvas with 114/255 gray padding."""
+    """Resize preserving aspect ratio into a square or stride-aligned dynamic canvas with 114/255 gray padding.
+
+    When `target_size` is an `int` and `dynamic_shape=False`, produces a square `(S, S, 3)` canvas.
+    When `target_size` is an `int` and `dynamic_shape=True`, computes a stride-aligned minimal-pad
+    `(canvas_h, canvas_w, 3)` canvas via `compute_dynamic_canvas`.
+    When `target_size` is a `(canvas_h, canvas_w)` tuple, uses those exact canvas dimensions.
+    """
     rgb_img = img if img.mode == "RGB" else img.convert("RGB")
     mode: DarkGammaMode = dark_gamma_mode if apply_dark_gamma else "none"
     rgb_np = np.asarray(rgb_img, dtype=np.uint8)
@@ -115,13 +149,21 @@ def letterbox_image(
         pil_lut = _DARK_GAMMA_PIL_LUT if abs(gamma - DARK_MODE_GAMMA) < 1e-6 else (_gamma_lut_u8(gamma).tolist() * 3)
         rgb_img = rgb_img.point(pil_lut)
     w, h = rgb_img.size
-    scale = min(target_size / max(1, w), target_size / max(1, h))
-    nw = max(1, int(round(w * scale)))
-    nh = max(1, int(round(h * scale)))
+    if isinstance(target_size, tuple):
+        canvas_h, canvas_w = int(target_size[0]), int(target_size[1])
+    elif dynamic_shape:
+        canvas_h, canvas_w = compute_dynamic_canvas(
+            w, h, int(target_size), stride=stride, min_side=min_side
+        )
+    else:
+        canvas_h = canvas_w = int(target_size)
+    scale = min(canvas_w / float(max(1, w)), canvas_h / float(max(1, h)))
+    nw = max(1, min(canvas_w, int(round(w * scale))))
+    nh = max(1, min(canvas_h, int(round(h * scale))))
     resized = rgb_img.resize((nw, nh), Image.Resampling.BILINEAR)
-    pad_x = (target_size - nw) // 2
-    pad_y = (target_size - nh) // 2
-    canvas = Image.new("RGB", (target_size, target_size), LETTERBOX_PAD_RGB)
+    pad_x = (canvas_w - nw) // 2
+    pad_y = (canvas_h - nh) // 2
+    canvas = Image.new("RGB", (canvas_w, canvas_h), LETTERBOX_PAD_RGB)
     canvas.paste(resized, (pad_x, pad_y))
     return np.asarray(canvas, dtype=np.uint8), scale, pad_x, pad_y, is_dark
 
@@ -184,7 +226,7 @@ def _resolve_logits_and_boxes(
 def decode_aether_outputs(
     outputs: Sequence[np.ndarray],
     *,
-    img_size: int,
+    img_size: int | tuple[int, int],
     orig_w: int,
     orig_h: int,
     scale: float,
@@ -193,8 +235,14 @@ def decode_aether_outputs(
     score_thresh: float = 0.55,
     nms_iou: float | None = 0.55,
     output_names: Sequence[str] | None = None,
+    canvas_w: int | None = None,
+    canvas_h: int | None = None,
 ) -> list[Detection]:
-    """Decode Aether ONNX `(logits, pred_boxes)` tensors into pixel-space `Detection`s."""
+    """Decode Aether ONNX `(logits, pred_boxes)` tensors into pixel-space `Detection`s.
+
+    Supports both square (`img_size=768`) and dynamic rectangular canvases (`canvas_w`/`canvas_h`
+    or `img_size=(canvas_h, canvas_w)`).
+    """
     logits, raw_boxes = _resolve_logits_and_boxes(outputs, output_names=output_names)
 
     probs = sigmoid(logits) if (float(logits.min()) < 0.0 or float(logits.max()) > 1.0) else logits
@@ -215,11 +263,17 @@ def decode_aether_outputs(
     scores = scores[mask]
     class_ids = class_ids[mask]
 
+    if isinstance(img_size, tuple):
+        ch, cw = float(img_size[0]), float(img_size[1])
+    else:
+        cw = float(canvas_w if canvas_w is not None else img_size)
+        ch = float(canvas_h if canvas_h is not None else img_size)
+
     if float(raw_boxes.max()) <= 2.0:
-        cx = raw_boxes[:, 0] * img_size
-        cy = raw_boxes[:, 1] * img_size
-        bw = raw_boxes[:, 2] * img_size
-        bh = raw_boxes[:, 3] * img_size
+        cx = raw_boxes[:, 0] * cw
+        cy = raw_boxes[:, 1] * ch
+        bw = raw_boxes[:, 2] * cw
+        bh = raw_boxes[:, 3] * ch
     else:
         cx, cy, bw, bh = raw_boxes[:, 0], raw_boxes[:, 1], raw_boxes[:, 2], raw_boxes[:, 3]
 
@@ -262,11 +316,11 @@ def decode_aether_outputs(
 
 
 class AetherDetector:
-    """CPU-first ONNX Runtime detector for AetherUI v5 (and v4 / v3.1) models."""
+    """CPU-first ONNX Runtime detector for AetherUI v6 Dynamic Aspect-Ratio (and v5 / v4 / v3.1) models."""
 
     def __init__(
         self,
-        model: str | Path = "aether-v5-m",
+        model: str | Path = "aether-v6-s",
         *,
         img_size: int | None = None,
         conf: float | None = None,
@@ -296,11 +350,24 @@ class AetherDetector:
         self.output_names = [out.name for out in self.session.get_outputs()]
 
         inferred_size: int | None = None
-        if len(inp.shape) >= 4 and isinstance(inp.shape[2], int):
-            inferred_size = int(inp.shape[2])
+        inferred_dynamic = False
+        if len(inp.shape) >= 4:
+            h_dim, w_dim = inp.shape[2], inp.shape[3]
+            if isinstance(h_dim, int) and isinstance(w_dim, int):
+                inferred_size = int(max(h_dim, w_dim))
+                inferred_dynamic = False
+            else:
+                inferred_dynamic = True
 
+        self.dynamic_shape: bool = (
+            spec.dynamic_shape if (spec is not None and hasattr(spec, "dynamic_shape")) else inferred_dynamic
+        )
+        self.stride: int = spec.stride if (spec is not None and hasattr(spec, "stride")) else DEFAULT_DYNAMIC_STRIDE
+        self.min_side: int = (
+            spec.min_side if (spec is not None and hasattr(spec, "min_side")) else DEFAULT_DYNAMIC_MIN_SIDE
+        )
         self.img_size = img_size or (spec.img_size if spec else inferred_size) or 768
-        self.default_conf = conf if conf is not None else (spec.recommended_conf if spec else 0.40)
+        self.default_conf = conf if conf is not None else (spec.recommended_conf if spec else 0.45)
 
     def detect(
         self,
@@ -315,12 +382,18 @@ class AetherDetector:
             self.img_size,
             apply_dark_gamma=self.apply_dark_gamma,
             dark_gamma_mode=self.dark_gamma_mode,
+            dynamic_shape=self.dynamic_shape,
+            stride=self.stride,
+            min_side=self.min_side,
         )
+        canvas_h, canvas_w = int(arr.shape[0]), int(arr.shape[1])
         tensor = np.ascontiguousarray(_U8_TO_F32[arr].transpose(2, 0, 1)[None])
         outputs = self.session.run(self.output_names, {self.input_name: tensor})
         return decode_aether_outputs(
             outputs,
             img_size=self.img_size,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
             orig_w=img.width,
             orig_h=img.height,
             scale=scale,

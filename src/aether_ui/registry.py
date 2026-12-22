@@ -1,4 +1,4 @@
-"""Model registry and SHA-256 verified Hugging Face ONNX downloader for AetherUI v5 (and v4 / v3.1)."""
+"""Model registry and SHA-256 verified Hugging Face ONNX downloader for AetherUI v6 (and v5 / v4 / v3.1)."""
 
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ class ModelSpec:
     num_classes: int
     recommended_conf: float
     cpu_ms_4t: float | None = None
+    dynamic_shape: bool = False
+    stride: int = 32
+    min_side: int = 160
 
     @property
     def url(self) -> str:
@@ -43,6 +46,77 @@ class ModelSpec:
 
 
 MODELS: dict[str, ModelSpec] = {
+    # --- AetherUI v6 (Native Dynamic Aspect-Ratio stride-32 ONNX: Zero Square Padding Waste, Pure Apache-2.0) ---
+    "aether-v6-s": ModelSpec(
+        model_id="aether-v6-s",
+        filename="aether-v6-s.onnx",
+        backbone="hgnetv2_b2",
+        sha256="c0aef7057aa4d776a65b74ccb13a69ff6936ffbac7bf2fa237076be8d8213085",
+        size_mb=37.06,
+        img_size=768,
+        num_classes=1,
+        recommended_conf=0.45,
+        cpu_ms_4t=152.7,
+        dynamic_shape=True,
+        stride=32,
+        min_side=160,
+    ),
+    "aether-v6-m": ModelSpec(
+        model_id="aether-v6-m",
+        filename="aether-v6-m.onnx",
+        backbone="hgnetv2_b2",
+        sha256="78975271a7c1d547ec5174c1f4410884da30c62e65cd93effa570d50c5a7dc5e",
+        size_mb=35.85,
+        img_size=768,
+        num_classes=1,
+        recommended_conf=0.45,
+        cpu_ms_4t=132.2,
+        dynamic_shape=True,
+        stride=32,
+        min_side=160,
+    ),
+    "aether-v6-fast": ModelSpec(
+        model_id="aether-v6-fast",
+        filename="aether-v6-fast.onnx",
+        backbone="hgnetv2_b1",
+        sha256="d8615e856ce96108f0d6d3185fc3bf00b5bd4274f5fa6d9463196df06dce31c2",
+        size_mb=20.22,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.45,
+        cpu_ms_4t=66.5,
+        dynamic_shape=True,
+        stride=32,
+        min_side=160,
+    ),
+    "aether-v6-nano": ModelSpec(
+        model_id="aether-v6-nano",
+        filename="aether-v6-nano.onnx",
+        backbone="mobilenetv4_conv_small",
+        sha256="572a31466a8cb8ea4199c6bebc9a03c2b1af6939af9621a60be4ff71ccfb264e",
+        size_mb=12.83,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.45,
+        cpu_ms_4t=38.6,
+        dynamic_shape=True,
+        stride=32,
+        min_side=160,
+    ),
+    "aether-v6-omega-s": ModelSpec(
+        model_id="aether-v6-omega-s",
+        filename="aether-v6-omega-s.onnx",
+        backbone="hgnetv2_b2",
+        sha256="a5dde88129bc195d90486ab492fa022e01e34351bc0b57e0bb199a7a45e73bbf",
+        size_mb=38.37,
+        img_size=768,
+        num_classes=10,
+        recommended_conf=0.45,
+        cpu_ms_4t=153.7,
+        dynamic_shape=True,
+        stride=32,
+        min_side=160,
+    ),
     # --- AetherUI v5 (CPU Speed & Accuracy Frontier: Asymmetric FastNeck + Post-TopK + GridSample + KD) ---
     "aether-v5-m": ModelSpec(
         model_id="aether-v5-m",
@@ -244,7 +318,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def resolve_model_path(
-    model: str | Path = "aether-v5-m",
+    model: str | Path = "aether-v6-s",
     *,
     cache_dir: Path | None = None,
     verify_sha256: bool = True,
