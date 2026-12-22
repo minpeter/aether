@@ -1,4 +1,4 @@
-"""Model registry and SHA-256 verified Hugging Face ONNX downloader for Aether v4."""
+"""Model registry and SHA-256 verified Hugging Face ONNX downloader for AetherUI v5 (and v4 / v3.1)."""
 
 from __future__ import annotations
 
@@ -43,7 +43,97 @@ class ModelSpec:
 
 
 MODELS: dict[str, ModelSpec] = {
-    # --- AetherUI v4 (Universal 7-OS: iOS, Android, macOS, Windows, Linux, Web, Tablet) ---
+    # --- AetherUI v5 (CPU Speed & Accuracy Frontier: Asymmetric FastNeck + Post-TopK + GridSample + KD) ---
+    "aether-v5-m": ModelSpec(
+        model_id="aether-v5-m",
+        filename="aether-v5-m.onnx",
+        backbone="hgnetv2_b2",
+        sha256="024ba7e39c92af39fadc72e04b71c8b1148ef9d54f63dd82e5191d8c1600bbf0",
+        size_mb=36.92,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.50,
+        cpu_ms_4t=154.7,
+    ),
+    "aether-v5-fast": ModelSpec(
+        model_id="aether-v5-fast",
+        filename="aether-v5-fast.onnx",
+        backbone="hgnetv2_b1",
+        sha256="5b045a01daeb8588288e78b0db27bfee682539564bca61c6703929fd41e40d02",
+        size_mb=21.02,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.50,
+        cpu_ms_4t=107.5,
+    ),
+    "aether-v5-nano": ModelSpec(
+        model_id="aether-v5-nano",
+        filename="aether-v5-nano.onnx",
+        backbone="mobilenetv4_conv_small",
+        sha256="86672df8233746a08fc2dcb30ad048af95bf77a298560eef41131849f16561c5",
+        size_mb=13.56,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.45,
+        cpu_ms_4t=58.4,
+    ),
+    "aether-v5-s": ModelSpec(
+        model_id="aether-v5-s",
+        filename="aether-v5-s.onnx",
+        backbone="hgnetv2_b2",
+        sha256="8bcff63b1470192e16e1662c4e9cf7763ef7dc49ea2e7a4e104e7e8ca5080e58",
+        size_mb=37.31,
+        img_size=768,
+        num_classes=1,
+        recommended_conf=0.50,
+        cpu_ms_4t=196.8,
+    ),
+    "aether-v5-omega-s": ModelSpec(
+        model_id="aether-v5-omega-s",
+        filename="aether-v5-omega-s.onnx",
+        backbone="hgnetv2_b2",
+        sha256="b97b77a105436947917dc21322b6d5270fa0ba8caed570148198e207c7f7228a",
+        size_mb=38.53,
+        img_size=768,
+        num_classes=10,
+        recommended_conf=0.50,
+        cpu_ms_4t=210.5,
+    ),
+    # --- AetherUI v4-FastOpt (Zero-Retrain Lossless ONNX Graph Surgery: 0.00 pp drift vs v4) ---
+    "aether-v4-s-fastopt": ModelSpec(
+        model_id="aether-v4-s-fastopt",
+        filename="aether-v4-s-fastopt.onnx",
+        backbone="hgnetv2_b2",
+        sha256="117f5dc7676ff5019b8977f7158e9819a12e81733b0784b212bf7c34795a8b01",
+        size_mb=38.24,
+        img_size=768,
+        num_classes=1,
+        recommended_conf=0.40,
+        cpu_ms_4t=243.2,
+    ),
+    "aether-v4-turbo-fastopt": ModelSpec(
+        model_id="aether-v4-turbo-fastopt",
+        filename="aether-v4-turbo-fastopt.onnx",
+        backbone="hgnetv2_b0",
+        sha256="c9eaf61613f89f63a835ff0802bd41f8203bbd6540787cc31ee58222771448f3",
+        size_mb=14.17,
+        img_size=640,
+        num_classes=1,
+        recommended_conf=0.40,
+        cpu_ms_4t=86.9,
+    ),
+    "aether-v4-omega-s-fastopt": ModelSpec(
+        model_id="aether-v4-omega-s-fastopt",
+        filename="aether-v4-omega-s-fastopt.onnx",
+        backbone="hgnetv2_b2",
+        sha256="4e722323f1b2e7bb06323551b806e1b7c4b5de3171e40297b8502ef8227370fb",
+        size_mb=39.57,
+        img_size=768,
+        num_classes=10,
+        recommended_conf=0.40,
+        cpu_ms_4t=230.8,
+    ),
+    # --- AetherUI v4 (Original Universal 7-OS Exports, kept for backward compatibility) ---
     "aether-v4-s": ModelSpec(
         model_id="aether-v4-s",
         filename="aether-v4-s.onnx",
@@ -154,7 +244,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def resolve_model_path(
-    model: str | Path = "aether-v4-s",
+    model: str | Path = "aether-v5-m",
     *,
     cache_dir: Path | None = None,
     verify_sha256: bool = True,

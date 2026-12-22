@@ -111,16 +111,25 @@ def test_decode_explicit_output_names_handles_reversed_and_4class() -> None:
 
 
 def test_annotate_and_registry() -> None:
-    # v4 universal models (default is aether-v4-s)
-    assert "aether-v4-s" in MODELS
-    assert "aether-v4-turbo" in MODELS
-    assert "aether-v4-omega-s" in MODELS
-    assert MODELS["aether-v4-s"].img_size == 768
-    assert MODELS["aether-v4-s"].num_classes == 1
-    assert MODELS["aether-v4-turbo"].img_size == 640
-    assert MODELS["aether-v4-turbo"].num_classes == 1
-    assert MODELS["aether-v4-omega-s"].img_size == 768
-    assert MODELS["aether-v4-omega-s"].num_classes == 10
+    # v5 speed-frontier models (default is aether-v5-m)
+    for mid, sz, nc in [
+        ("aether-v5-m", 640, 1),
+        ("aether-v5-fast", 640, 1),
+        ("aether-v5-nano", 640, 1),
+        ("aether-v5-s", 768, 1),
+        ("aether-v5-omega-s", 768, 10),
+        ("aether-v4-s-fastopt", 768, 1),
+        ("aether-v4-turbo-fastopt", 640, 1),
+        ("aether-v4-omega-s-fastopt", 768, 10),
+        ("aether-v4-s", 768, 1),
+        ("aether-v4-turbo", 640, 1),
+        ("aether-v4-omega-s", 768, 10),
+    ]:
+        assert mid in MODELS
+        spec = MODELS[mid]
+        assert spec.img_size == sz
+        assert spec.num_classes == nc
+        assert len(spec.sha256) == 64
 
     # v3.1 legacy models preserved for backward compatibility
     assert "aether-s-v1" in MODELS
@@ -137,13 +146,13 @@ def test_annotate_and_registry() -> None:
     assert out.size == (200, 120)
 
 
-def test_v4_default_model_and_zero_interference_decode() -> None:
+def test_v5_default_model_and_zero_interference_decode() -> None:
     import inspect
     from aether_ui import AetherDetector, __version__, resolve_model_path
 
-    assert __version__ == "4.0.0"
-    assert inspect.signature(AetherDetector.__init__).parameters["model"].default == "aether-v4-s"
-    assert inspect.signature(resolve_model_path).parameters["model"].default == "aether-v4-s"
+    assert __version__ == "5.0.0"
+    assert inspect.signature(AetherDetector.__init__).parameters["model"].default == "aether-v5-m"
+    assert inspect.signature(resolve_model_path).parameters["model"].default == "aether-v5-m"
 
     # Verify Omega-S lossless compat_logits = obj + (role - max(role)) mathematical parity:
     # max_c sigmoid(compat_logits) == sigmoid(obj) with 0.0 drift.
