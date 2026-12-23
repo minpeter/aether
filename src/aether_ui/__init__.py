@@ -14,4 +14,4 @@ __all__ = [
     "compute_dynamic_canvas",
     "resolve_model_path",
 ]
-__version__ = "6.0.0"
+__version__ = "6.0.1"

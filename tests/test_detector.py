@@ -209,8 +209,11 @@ def test_annotate_and_registry() -> None:
 def test_v6_default_model_and_zero_interference_decode() -> None:
     import inspect
     from aether_ui import AetherDetector, __version__, compute_dynamic_canvas as pkg_cdc, resolve_model_path
+    from aether_ui.registry import HF_RESOLVE_BASE, HF_REVISION
 
-    assert __version__ == "6.0.0"
+    assert __version__ == "6.0.1"
+    assert HF_REVISION == "v6.0.1"
+    assert HF_RESOLVE_BASE.endswith("/resolve/v6.0.1")
     assert pkg_cdc is compute_dynamic_canvas
     assert inspect.signature(AetherDetector.__init__).parameters["model"].default == "aether-v6-s"
     assert inspect.signature(resolve_model_path).parameters["model"].default == "aether-v6-s"
@@ -239,3 +242,72 @@ def test_v6_default_model_and_zero_interference_decode() -> None:
         assert (ds.x1, ds.y1, ds.x2, ds.y2) == (do.x1, do.y1, do.x2, do.y2)
     assert dets_omega[0].role == "icon_button"
     assert dets_omega[1].role == "keyboard_key"
+
+
+def test_static_shape_session_cache_lru_and_opt_out(tmp_path) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from aether_ui.detector import AetherDetector, _MAX_STATIC_SHAPE_SESSIONS
+
+    dummy_onnx = tmp_path / "dummy_v6.onnx"
+    dummy_onnx.write_bytes(b"")
+
+    created_overrides: list[list[tuple[str, int]]] = []
+
+    class FakeSessionOptions:
+        def __init__(self) -> None:
+            self.intra_op_num_threads = 1
+            self.inter_op_num_threads = 1
+            self.graph_optimization_level = None
+            self.enable_mem_pattern = False
+            self.overrides: list[tuple[str, int]] = []
+            self.configs: dict[str, str] = {}
+
+        def add_session_config_entry(self, k: str, v: str) -> None:
+            self.configs[k] = v
+
+        def add_free_dimension_override_by_name(self, name: str, val: int) -> None:
+            self.overrides.append((name, val))
+
+    class FakeSession:
+        def __init__(self, path: str, *, sess_options: FakeSessionOptions, providers: list[str]) -> None:
+            self.overrides = list(sess_options.overrides)
+            created_overrides.append(self.overrides)
+
+        def get_inputs(self):
+            return [SimpleNamespace(name="images", shape=["batch", 3, "height", "width"])]
+
+        def get_outputs(self):
+            return [SimpleNamespace(name="logits"), SimpleNamespace(name="pred_boxes")]
+
+        def run(self, output_names, feed):
+            logits = np.array([[[2.5]]], dtype=np.float32)
+            boxes = np.array([[[0.5, 0.5, 0.2, 0.1]]], dtype=np.float32)
+            return [logits, boxes]
+
+    with (
+        patch("aether_ui.detector.ort.SessionOptions", FakeSessionOptions),
+        patch("aether_ui.detector.ort.InferenceSession", FakeSession),
+    ):
+        det = AetherDetector(dummy_onnx, static_shape_cache=True)
+        assert det._dynamic_hw_symbols == ("batch", "height", "width")
+        assert len(created_overrides) == 1  # base session
+
+        # First call for (768, 352) specializes; second call hits cache.
+        s1 = det._get_session_for_canvas(768, 352)
+        s1_again = det._get_session_for_canvas(768, 352)
+        assert s1 is s1_again
+        assert s1.overrides == [("batch", 1), ("height", 768), ("width", 352)]
+        assert len(created_overrides) == 2
+
+        # Exceed LRU capacity -> oldest evicted.
+        for idx in range(_MAX_STATIC_SHAPE_SESSIONS):
+            det._get_session_for_canvas(448 + idx * 32, 768)
+        assert len(det._static_sessions) == _MAX_STATIC_SHAPE_SESSIONS
+        assert (768, 352) not in det._static_sessions
+
+        # Opt-out returns base session without building specialized sessions.
+        det_no_cache = AetherDetector(dummy_onnx, static_shape_cache=False)
+        before = len(created_overrides)
+        assert det_no_cache._get_session_for_canvas(768, 352) is det_no_cache.session
+        assert len(created_overrides) == before

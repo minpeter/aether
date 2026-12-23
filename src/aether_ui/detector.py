@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Sequence
@@ -315,6 +316,32 @@ def decode_aether_outputs(
     return out
 
 
+_MAX_STATIC_SHAPE_SESSIONS = 4
+
+
+def _build_session_options(
+    threads: int,
+    dim_overrides: Sequence[tuple[str, int]] = (),
+) -> ort.SessionOptions:
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = threads
+    so.inter_op_num_threads = 1
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    so.enable_mem_pattern = True
+    for key, value in (
+        ("session.set_denormal_as_zero", "1"),
+        ("optimization.enable_gelu_approximation", "1"),
+        ("optimization.enable_cast_chain_elimination", "1"),
+    ):
+        try:
+            so.add_session_config_entry(key, value)
+        except Exception:
+            pass
+    for dim_name, dim_val in dim_overrides:
+        so.add_free_dimension_override_by_name(dim_name, int(dim_val))
+    return so
+
+
 class AetherDetector:
     """CPU-first ONNX Runtime detector for AetherUI v6 Dynamic Aspect-Ratio (and v5 / v4 / v3.1) models."""
 
@@ -329,21 +356,22 @@ class AetherDetector:
         cache_dir: Path | None = None,
         apply_dark_gamma: bool = True,
         dark_gamma_mode: DarkGammaMode = "ramp",
+        static_shape_cache: bool = True,
     ) -> None:
         onnx_path, spec = resolve_model_path(model, cache_dir=cache_dir)
         self.onnx_path: Path = onnx_path
         self.spec: ModelSpec | None = spec
         self.apply_dark_gamma = apply_dark_gamma
         self.dark_gamma_mode: DarkGammaMode = dark_gamma_mode
+        self.static_shape_cache: bool = static_shape_cache
+        self._threads: int = threads
+        self._providers: list[str] = list(providers) if providers else ["CPUExecutionProvider"]
 
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = threads
-        so.inter_op_num_threads = 1
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so = _build_session_options(threads)
         self.session = ort.InferenceSession(
             str(onnx_path),
             sess_options=so,
-            providers=providers or ["CPUExecutionProvider"],
+            providers=self._providers,
         )
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
@@ -351,13 +379,19 @@ class AetherDetector:
 
         inferred_size: int | None = None
         inferred_dynamic = False
+        self._dynamic_hw_symbols: tuple[str | None, str, str] | None = None
         if len(inp.shape) >= 4:
-            h_dim, w_dim = inp.shape[2], inp.shape[3]
+            b_dim, h_dim, w_dim = inp.shape[0], inp.shape[2], inp.shape[3]
             if isinstance(h_dim, int) and isinstance(w_dim, int):
                 inferred_size = int(max(h_dim, w_dim))
                 inferred_dynamic = False
             else:
                 inferred_dynamic = True
+                if isinstance(h_dim, str) and isinstance(w_dim, str) and h_dim and w_dim:
+                    b_sym = b_dim if isinstance(b_dim, str) and b_dim else None
+                    self._dynamic_hw_symbols = (b_sym, h_dim, w_dim)
+
+        self._static_sessions: OrderedDict[tuple[int, int], ort.InferenceSession] = OrderedDict()
 
         self.dynamic_shape: bool = (
             spec.dynamic_shape if (spec is not None and hasattr(spec, "dynamic_shape")) else inferred_dynamic
@@ -368,6 +402,40 @@ class AetherDetector:
         )
         self.img_size = img_size or (spec.img_size if spec else inferred_size) or 768
         self.default_conf = conf if conf is not None else (spec.recommended_conf if spec else 0.45)
+
+    def _get_session_for_canvas(self, canvas_h: int, canvas_w: int) -> ort.InferenceSession:
+        """Return a static-shape specialized ORT session for `(canvas_h, canvas_w)` when dynamic.
+
+        Binding symbolic spatial dims via `add_free_dimension_override_by_name` lets ORT L3
+        constant-fold `Shape`/anchor/pos-embed subgraphs (`~173` fewer nodes on `v6-s`) and
+        reuse a static `mem_pattern` arena across frames of the same screen aspect ratio.
+        """
+        if not self.static_shape_cache or self._dynamic_hw_symbols is None:
+            return self.session
+        key = (int(canvas_h), int(canvas_w))
+        cached = self._static_sessions.get(key)
+        if cached is not None:
+            self._static_sessions.move_to_end(key)
+            return cached
+        b_sym, h_sym, w_sym = self._dynamic_hw_symbols
+        overrides: list[tuple[str, int]] = []
+        if b_sym is not None:
+            overrides.append((b_sym, 1))
+        overrides.append((h_sym, key[0]))
+        overrides.append((w_sym, key[1]))
+        try:
+            so = _build_session_options(self._threads, overrides)
+            specialized = ort.InferenceSession(
+                str(self.onnx_path),
+                sess_options=so,
+                providers=self._providers,
+            )
+        except Exception:
+            return self.session
+        while len(self._static_sessions) >= _MAX_STATIC_SHAPE_SESSIONS:
+            self._static_sessions.popitem(last=False)
+        self._static_sessions[key] = specialized
+        return specialized
 
     def detect(
         self,
@@ -388,7 +456,8 @@ class AetherDetector:
         )
         canvas_h, canvas_w = int(arr.shape[0]), int(arr.shape[1])
         tensor = np.ascontiguousarray(_U8_TO_F32[arr].transpose(2, 0, 1)[None])
-        outputs = self.session.run(self.output_names, {self.input_name: tensor})
+        sess = self._get_session_for_canvas(canvas_h, canvas_w)
+        outputs = sess.run(self.output_names, {self.input_name: tensor})
         return decode_aether_outputs(
             outputs,
             img_size=self.img_size,

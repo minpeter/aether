@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HF_REPO_ID = "minpeter/aether"
-HF_RESOLVE_BASE = f"https://huggingface.co/{HF_REPO_ID}/resolve/main"
+HF_REVISION = "v6.0.1"
+HF_RESOLVE_BASE = f"https://huggingface.co/{HF_REPO_ID}/resolve/{HF_REVISION}"
 
 SEMANTIC_ROLES_10: tuple[str, ...] = (
     "button",
@@ -47,12 +48,13 @@ class ModelSpec:
 
 MODELS: dict[str, ModelSpec] = {
     # --- AetherUI v6 (Native Dynamic Aspect-Ratio stride-32 ONNX: Zero Square Padding Waste, Pure Apache-2.0) ---
+    # v6.0.1: Lossless zero-retrain HGNetV2 LAB/Add graph fold (100% prediction parity, ~55 fewer ORT L3 nodes).
     "aether-v6-s": ModelSpec(
         model_id="aether-v6-s",
         filename="aether-v6-s.onnx",
         backbone="hgnetv2_b2",
-        sha256="c0aef7057aa4d776a65b74ccb13a69ff6936ffbac7bf2fa237076be8d8213085",
-        size_mb=37.06,
+        sha256="1556a55b443a71c021fb9ffbf967b599cc9bdbcb6dd5e4ae93b2559cc0d8b65e",
+        size_mb=37.05,
         img_size=768,
         num_classes=1,
         recommended_conf=0.45,
@@ -65,7 +67,7 @@ MODELS: dict[str, ModelSpec] = {
         model_id="aether-v6-m",
         filename="aether-v6-m.onnx",
         backbone="hgnetv2_b2",
-        sha256="78975271a7c1d547ec5174c1f4410884da30c62e65cd93effa570d50c5a7dc5e",
+        sha256="772ca887776435265c64584fa42eb8de517309af731945d595852a2f5725b977",
         size_mb=35.85,
         img_size=768,
         num_classes=1,
@@ -79,8 +81,8 @@ MODELS: dict[str, ModelSpec] = {
         model_id="aether-v6-fast",
         filename="aether-v6-fast.onnx",
         backbone="hgnetv2_b1",
-        sha256="d8615e856ce96108f0d6d3185fc3bf00b5bd4274f5fa6d9463196df06dce31c2",
-        size_mb=20.22,
+        sha256="9e97006d19d5ca2a931c754ba24adda4b148e546c83dfff556fabbeed23479fb",
+        size_mb=20.21,
         img_size=640,
         num_classes=1,
         recommended_conf=0.45,
@@ -107,7 +109,7 @@ MODELS: dict[str, ModelSpec] = {
         model_id="aether-v6-omega-s",
         filename="aether-v6-omega-s.onnx",
         backbone="hgnetv2_b2",
-        sha256="a5dde88129bc195d90486ab492fa022e01e34351bc0b57e0bb199a7a45e73bbf",
+        sha256="3e8f4c053cbd2120400ebf6464afe25fb92ba1a5bae743791ff0fd41eac39295",
         size_mb=38.37,
         img_size=768,
         num_classes=10,
