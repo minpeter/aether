@@ -6,6 +6,13 @@ Built for [agent-iphone](https://github.com/minpeter/agent-iphone), [agent-andro
 
 ![AetherUI v6 Native Dynamic Aspect-Ratio Frontier](assets/pareto_frontier.png)
 
+### Launch Video
+
+[![Watch AetherUI v6 Launch Video (1080p60 · 74s)](assets/aether_v6_launch_card.png)](https://huggingface.co/minpeter/aether#launch-video)
+
+*74s · 1080p60 — All 148 real benchmark runs (v1 → v6), native stride-32 dynamic aspect-ratio architecture, and live 4-OS detection showcase (`Desktop · Web · Android · iPadOS`).*  
+**[Play inline on Hugging Face](https://huggingface.co/minpeter/aether#launch-video)** · **[Direct MP4 (GitHub Release `v6.0.0`)](https://github.com/minpeter/aether/releases/download/v6.0.0/aether_v6_launch.mp4)** · **[Direct MP4 (Hugging Face)](https://huggingface.co/minpeter/aether/resolve/main/assets/aether_v6_launch.mp4)**
+
 ### What's New in v6
 - **Native Dynamic Aspect-Ratio ONNX (`stride=32`, Zero Square Padding Waste)**: Standard square detectors waste **40–55%** of FLOPs running convolutions over empty gray letterbox bars on `16:9` Desktop/Web (`768×448`) and `9:19.5`/`9:20` Mobile (`384×768`) screens. AetherUI v6 computes exact stride-32 runtime canvases (`compute_dynamic_canvas`), dynamic 2D SinCos positional embeddings, and dynamic-axis ONNX graphs — slashing real-screen pixels by **`41%`** and speeding up CPU inference by **`1.51×–1.62×`** with zero accuracy drop.
 - **Breaks the Sub-40 ms CPU Barrier (`Aether-v6-Nano`)**: `12.8 MiB` (`13.5 MB`) `MobileNetV4-Conv-S dyn640` runs in **`38.6 ms`** on 4-thread CPU (`35.0 ms` iPhone `9:19.5`, `39.9 ms` Desktop `16:9`) — **`1.66×` faster than OmniParser YOLOv8 (`64.1 ms`, AGPL-3.0)** while scoring **`+6.3 pp` higher Default Center-Hit (`79.2%` vs `72.9%`)** and **`+3.8 pp` higher Default R@50 (`64.3%` vs `60.5%`)** under pure **Apache-2.0**.
